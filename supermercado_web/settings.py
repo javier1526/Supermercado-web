@@ -101,6 +101,7 @@ DATABASES = {
         "OPTIONS": {
             "charset": "utf8mb4",
             "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
+            "ssl_mode": environ.get("MYSQL_SSL_MODE", "PREFERRED"),
         },
         "TEST": {"NAME": f"{NOMBRE_BASE_DATOS}pruebas"},
     }

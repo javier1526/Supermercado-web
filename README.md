@@ -4,10 +4,16 @@ Prototipo académico desarrollado por **Javier Vasquez y Christian Jimenez** par
 
 El catálogo es público. El mantenimiento utiliza cuentas de Reponedor y Jefatura, con permisos verificados en el servidor.
 
+## Arquitectura y versión
+
+La V30 conserva la migración a Railway realizada en la V29. Django se ejecuta localmente y la base de datos MySQL 8.4.13 está alojada en Railway. La aplicación se conecta por el proxy TCP público de Railway con cifrado TLS. Las fotografías se guardan en el equipo que ejecuta Django y el plano se sirve como recurso estático.
+
+La V30 incluye la configuración de Railway descrita en esta guía. Si trabajas con una revisión anterior, comprueba que `supermercado_web/settings.py` lea `MYSQL_SSL_MODE` y lo pase como `ssl_mode` a MySQL antes de conectarte a Railway. [Repositorio público Supermercado-web](https://github.com/javier1526/Supermercado-web).
+
 ## Tecnologías
 
 - Python 3.14.7 y Django 6.1.1.
-- MySQL 8.4 y controlador mysqlclient.
+- MySQL 8.4.13 en Railway y controlador mysqlclient. Compatible también con MySQL 8.4 local.
 - Bootstrap 5.3.8 local, HTML, CSS y JavaScript.
 - Pillow para imágenes, python-dotenv para variables de entorno y tzdata en Windows.
 
@@ -30,7 +36,7 @@ Actualmente no incluye gestión de ofertas ni horarios de atención. Tampoco rea
 
 ### 1. Requisitos y clonación
 
-Instala Python 3.14.7 de 64 bits, MySQL Community Server 8.4 y Git. Mantén el servicio MySQL en ejecución. :
+Instala Python 3.14.7 de 64 bits y Git. Para usar Railway, necesitas acceso a un servicio MySQL con proxy TCP público. Para la alternativa local, instala MySQL Community Server 8.4 y mantén el servicio en ejecución. Si ya tienes la carpeta V30, abre PowerShell en ella y pasa al entorno virtual.
 
 ```powershell
 git clone https://github.com/javier1526/Supermercado-web.git
@@ -49,15 +55,17 @@ python -m pip check
 
 Si PowerShell bloquea la activación, utiliza `.\.venv\Scripts\python.exe` en lugar de `python` en los siguientes comandos. No necesitas cambiar la política de ejecución del equipo.
 
-### 3. MySQL
+### 3. MySQL existente o nuevo
 
-Accede localmente con una cuenta administradora. El parámetro `--password` solicita la clave sin incluirla en el comando:
+Si recibiste acceso a una base existente, usa su nombre y las credenciales asignadas. Para la base migrada a Railway, toma el dominio y el puerto de **Networking → Public Access / TCP Proxy** del servicio MySQL, o de la conexión pública `MYSQL_PUBLIC_URL`. Guarda por separado el host y el puerto. El dominio privado y el puerto interno del contenedor no son el destino del cliente local. [Conexión externa a MySQL en Railway](https://docs.railway.com/databases/mysql#connecting-externally).
+
+Si vas a partir de cero en Railway, provisiona un servicio MySQL separado y utiliza la base, la cuenta y el proxy público de ese servicio. Para crear una base nueva **en MySQL local**, accede con una cuenta administradora. El parámetro `--password` solicita la clave de forma interactiva.
 
 ```powershell
 mysql --host=127.0.0.1 --user=root --password
 ```
 
-Para una instalación nueva:
+En la consola de MySQL, este ejemplo prepara el esquema local y una cuenta exclusiva. Si ya tienes una cuenta de aplicación, omite `CREATE USER`, conserva sus credenciales y ajusta el nombre de usuario del `GRANT`.
 
 ```sql
 CREATE DATABASE IF NOT EXISTS supermercadoweb CHARACTER SET utf8mb4;
@@ -66,44 +74,52 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES
 ON supermercadoweb.* TO 'supermercado_app'@'127.0.0.1';
 ```
 
-Guarda de forma privada la contraseña generada por MySQL. Django utiliza esta cuenta exclusiva; root se reserva para tareas administrativas. Si el usuario ya existe, utiliza sus credenciales vigentes en lugar de repetir `CREATE USER`.
+Guarda de forma privada la contraseña que MySQL genera al crear la cuenta. Django usa la cuenta de aplicación y `root` queda reservado para tareas administrativas.
 
 ### 4. Variables de entorno
 
-Solo al configurar una instalación nueva:
+Si la carpeta todavía no contiene `.env`, copia la plantilla y genera una clave local.
 
 ```powershell
-Copy-Item .env.example .env
-python -c "from dotenv import set_key; from secrets import token_urlsafe; set_key('.env', 'DJANGO_SECRET_KEY', token_urlsafe(48))"
+if (-not (Test-Path -LiteralPath .env)) {
+    Copy-Item -LiteralPath .env.example -Destination .env
+    python -c "from dotenv import set_key; from secrets import token_urlsafe; set_key('.env', 'DJANGO_SECRET_KEY', token_urlsafe(48))"
+}
 ```
 
 Completa `.env` localmente en UTF-8:
 
-| Variable | Valor |
-| --- | --- |
-| `DJANGO_SECRET_KEY` | Clave privada generada con el comando anterior. |
-| `DJANGO_DEBUG` | `0` por defecto; `1` solo para depuración local. |
-| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` para desarrollo local. |
-| `MYSQL_NAME` | `supermercadoweb`. |
-| `MYSQL_USER` | Usuario exclusivo de la aplicación. |
-| `MYSQL_PASSWORD` | Contraseña privada del usuario MySQL. |
-| `MYSQL_HOST` | `127.0.0.1`. |
-| `MYSQL_PORT` | `3306`. |
+| Variable | Railway | MySQL local |
+| --- | --- | --- |
+| `DJANGO_SECRET_KEY` | Clave privada de Django. | Clave privada de Django. |
+| `DJANGO_DEBUG` | `0` para la demostración, `1` para depuración local. | Igual que en Railway. |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]`, porque Django se ejecuta localmente. | Igual que en Railway. |
+| `MYSQL_NAME` | Nombre de la base del servicio (`MYSQLDATABASE`). | `supermercadoweb` en el ejemplo SQL. |
+| `MYSQL_USER` | Usuario MySQL autorizado del servicio (`MYSQLUSER` si usas la cuenta provista). | `supermercado_app` en el ejemplo SQL. |
+| `MYSQL_PASSWORD` | Contraseña del usuario MySQL elegido. | Contraseña de la cuenta local. |
+| `MYSQL_HOST` | Dominio público del proxy TCP, sin protocolo ni puerto. | `127.0.0.1`. |
+| `MYSQL_PORT` | Puerto externo asignado por el proxy TCP. | `3306`, o el puerto local configurado. |
+| `MYSQL_SSL_MODE` | `REQUIRED`. | `PREFERRED`, valor predeterminado si se omite. |
 
-Para escribir valores con caracteres especiales sin errores de escape, puedes usar `dotenv.set_key` desde una consola Python con `getpass`, que solicita el valor sin mostrarlo:
+`REQUIRED` exige una conexión cifrada y falla si no puede establecerla. Este modo no verifica la identidad del servidor mediante certificados. `PREFERRED` intenta usar TLS cuando el servidor lo ofrece y admite la conexión sin cifrado en el entorno local. [Modos de cifrado de MySQL 8.4](https://dev.mysql.com/doc/refman/8.4/en/using-encrypted-connections.html#using-encrypted-connections-client-side).
 
-```python
-from getpass import getpass
-from dotenv import set_key
-set_key(".env", "MYSQL_PASSWORD", getpass("Contraseña MySQL: "))
-```
+En `.env`, puedes poner la contraseña entre comillas simples. Dentro de ellas, escribe una barra inversa literal como `\\` y una comilla simple como `\'`. Las variables del proceso tienen prioridad sobre el archivo. Mantén las credenciales en el entorno local y conserva `.env.example` sin secretos.
 
-Las variables del proceso tienen prioridad sobre el archivo. `.env` no se publica; `.env.example` se conserva sin secretos.
+### 5. Verificar la conexión y preparar una base nueva
 
-### 5. Migraciones y superusuario
+Desde el entorno virtual, verifica la conexión de Django, consulta la versión del servidor y comprueba el estado de las migraciones sin aplicarlas.
 
 ```powershell
 python manage.py check --database default
+python manage.py shell -c "from django.db import connection; c = connection.cursor(); c.execute('SELECT VERSION()'); print(c.fetchone()[0]); c.execute('SHOW SESSION STATUS LIKE %s', ['Ssl_cipher']); print(c.fetchone()[1] or 'Sin cifrado'); c.close()"
+python manage.py showmigrations --database default
+```
+
+En Railway, la consulta de la sesión debe mostrar un cifrador. En una base ya preparada, `[X]` indica las migraciones aplicadas. Si alguna aparece pendiente de forma inesperada, revisa la versión del código y el esquema seleccionado antes de ejecutar cambios. En la base migrada, reutiliza las cuentas y los datos existentes.
+
+Solo sobre una base nueva destinada al prototipo, aplica las migraciones y crea un superusuario si todavía no existe uno.
+
+```powershell
 python manage.py migrate
 python manage.py createsuperuser
 ```
@@ -116,7 +132,7 @@ El último comando solicita las credenciales interactivamente. El superusuario a
 python manage.py runserver 127.0.0.1:8000 --insecure
 ```
 
-La opción `--insecure` sirve los recursos estáticos locales con `DEBUG=0` durante la demostración. Este servidor es para desarrollo local; publicar el código en GitHub no despliega la aplicación en Internet.
+Usa `--insecure` exclusivamente para servir los recursos estáticos durante una demostración local con `DEBUG=0`. Si utilizas `DEBUG=1` para depurar localmente, puedes omitirlo. El servidor web escucha en `127.0.0.1`.
 
 | Acceso | Dirección |
 | --- | --- |
@@ -126,7 +142,9 @@ La opción `--insecure` sirve los recursos estáticos locales con `DEBUG=0` dura
 | Personal | http://127.0.0.1:8000/personal/ |
 | Django Admin | http://127.0.0.1:8000/admin/ |
 
-## Datos iniciales
+## Datos iniciales y transferencia
+
+Los pasos de creación y carga corresponden a una instalación nueva. En la base migrada conserva las categorías, pasillos, cuentas y referencias existentes. El CSV ficticio es para demostración y su importación puede actualizar referencias con códigos coincidentes.
 
 ### Supermercado, categorías y pasillos
 
@@ -164,13 +182,17 @@ Jefatura puede conservar, borrar o reemplazar la sugerencia y aprobar con un pre
 
 ### Productos, fotografías y plano
 
-Registra productos como Reponedor y apruébalos como Jefatura para incorporarlos al catálogo. Las fotografías subidas se almacenan en `media/` y deben incorporarse en cada instalación.
+Registra productos como Reponedor y apruébalos como Jefatura para incorporarlos al catálogo. MySQL guarda las rutas de las fotografías, mientras que los archivos se almacenan en `media/` en el equipo que ejecuta Django. Para transferir una instalación, restaura por separado el respaldo de `media/` correspondiente a la base de datos, conservando la estructura y los nombres de archivo. La base migrada y el clon por sí solos no recuperan estas fotografías.
+
+Los recursos estáticos de la aplicación están en `catalogo/static/` y `personal/static/`. El almacenamiento no relacional en la nube queda como propuesta de mantención evolutiva.
 
 El plano es opcional: coloca una imagen real en `catalogo/static/catalogo/planos/` y configura `Supermercado.plano_general`, mediante el ORM en `python manage.py shell`, con una ruta estática relativa como `catalogo/planos/plano_general.png`. No admite rutas absolutas ni URLs externas. Sin recurso válido se muestra **Plano general no disponible por el momento**.
 
 ## Pruebas automatizadas
 
-Django crea y elimina una base separada: `MYSQL_NAME` seguido de `pruebas`. Con la configuración de ejemplo será `supermercadowebpruebas`. Concede los permisos necesarios desde una cuenta administradora de MySQL:
+Ejecuta las pruebas desde una configuración independiente que apunte a una instancia MySQL de pruebas, por ejemplo una instancia local destinada a ese fin. Usa credenciales limitadas al entorno de pruebas y revisa el destino efectivo de `MYSQL_HOST`, `MYSQL_PORT` y `MYSQL_NAME` antes de ejecutar `test`. Nunca uses la conexión operativa de Railway ni una base con datos de operación.
+
+Django crea y elimina un esquema prescindible llamado `MYSQL_NAME` seguido de `pruebas`. Por ejemplo, si `MYSQL_NAME=supermercadoweb` en una instancia local aislada, concede estos permisos al usuario de pruebas en esa instancia.
 
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES
@@ -183,7 +205,7 @@ python manage.py check --database default
 python manage.py makemigrations --check --dry-run
 ```
 
-El esquema reservado para pruebas no debe contener información que necesites conservar. Si cambias `MYSQL_NAME`, ajusta los permisos del esquema correspondiente. Las fotografías y cargas CSV de prueba utilizan almacenamiento temporal.
+Reserva ese esquema exclusivamente para pruebas. Si cambias `MYSQL_NAME` o el usuario, ajusta los permisos del esquema correspondiente. Las fotografías y cargas CSV de prueba utilizan almacenamiento temporal.
 
 ## Estructura del proyecto
 
